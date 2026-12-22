@@ -1,5 +1,7 @@
 # dsh-delete-conversation
 
+[![CI](https://github.com/weapon111/dsh-delete-conversation/actions/workflows/ci.yml/badge.svg)](https://github.com/weapon111/dsh-delete-conversation/actions/workflows/ci.yml)
+
 English | [简体中文](README.zh.md)
 
 A DSH (host runtime) plugin that adds a **Delete conversation** action to every
@@ -109,7 +111,9 @@ without a reload.
 | File | Role |
 |---|---|
 | `index.js` | Host half: deletion logic, log decoding, and the authenticated `/api/dsh-delete-conversation/rpc` route |
+| `lib/pure.js` | Pure helpers extracted from `index.js` (id validation, segment encoding, path protection) so they can be unit-tested |
 | `client.js` | Browser half: the sidebar menu row and the confirmation dialog |
+| `tests/` | Zero-dependency `node:test` unit tests, focused on the safety model |
 | `cordis.patch.yml` | Loader patch inserting the plugin row |
 | `package.json` | Manifest: bundle patch + `dsh.client` declaration |
 | `locale/*.json` | Plugin Manager title and description |
@@ -131,6 +135,17 @@ without a reload.
   pattern shipped DSH plugins use.
 - **Theme-native UI.** The dialog styles from `--dsw-alias-*` tokens only, so it
   matches light and dark themes.
+
+## Development
+
+Zero dependencies; the tests use Node's built-in runner (Node 22+):
+
+```bash
+npm test
+node --check index.js && node --check client.js
+```
+
+CI runs the same checks on every push and pull request.
 
 ## Verification status
 

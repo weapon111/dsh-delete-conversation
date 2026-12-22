@@ -16,11 +16,17 @@
  * @module @local/dsh-delete-conversation
  */
 
-import { createHash } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { readdir, readFile, rm, stat, lstat } from 'node:fs/promises'
 import { zstdDecompressSync } from 'node:zlib'
+import {
+  ID_PATTERN,
+  encodeSegment,
+  parseEvents,
+  spillHash,
+  isForbiddenProducedPath as isForbiddenProducedPathInHome,
+} from './lib/pure.js'
 
 /** Stable Cordis plugin name. */
 export const name = 'delete-conversation'
@@ -29,7 +35,6 @@ export const name = 'delete-conversation'
 export const inject = ['workspaceRegistry', 'sessionPersistence', 'storageDomain']
 
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd]
-const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/
 const HOME = process.env.DSH_HOME && process.env.DSH_HOME.trim().length > 0
   ? resolve(process.env.DSH_HOME.trim())
   : join(homedir(), '.dsh')
@@ -102,22 +107,6 @@ function decodeSessionLog(buffer) {
   return parts.join('')
 }
 
-/** Parse all JSONL event rows from decoded log text. */
-function parseEvents(text) {
-  const events = []
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    try {
-      const value = JSON.parse(trimmed)
-      if (value !== null && typeof value === 'object') events.push(value)
-    } catch {
-      // Ignore incomplete trailing lines.
-    }
-  }
-  return events
-}
-
 /* ------------------------------------------------------------------ *
  * Session log discovery
  * ------------------------------------------------------------------ */
@@ -181,22 +170,6 @@ async function findSessionDirs(sessionId) {
     }
   }
   return results
-}
-
-/** Reproduce dsh-session-persistence-jsonl's `encodeSegment(id)`. */
-function encodeSegment(id) {
-  const raw = String(id)
-  if (raw.length === 0) throw new Error('cannot encode an empty path segment')
-  if (raw === '.') return '~002E'
-  if (raw === '..') return '~002E~002E'
-  let out = ''
-  for (let index = 0; index < raw.length; index += 1) {
-    const code = raw.charCodeAt(index)
-    const ch = String.fromCharCode(code)
-    if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) out += ch
-    else out += `~${code.toString(16).toUpperCase().padStart(4, '0')}`
-  }
-  return out
 }
 
 /** Read the current session log's events (best effort). */
@@ -281,18 +254,11 @@ async function collectProducedFiles(sessionId, sessionDirs) {
 }
 
 /**
- * Never follow a produced path into DSH-owned storage. Protecting the whole
- * home would also forbid a legitimate deliverable a user happens to keep
- * under ~/.dsh, so only the storage subtrees DSH itself owns are blocked.
+ * Never follow a produced path into DSH-owned storage (see `lib/pure.js`
+ * for the rule). This wrapper binds the check to this host's DSH home.
  */
 function isForbiddenProducedPath(path) {
-  const normalized = resolve(path).toLowerCase()
-  const owned = ['sessions', 'storages', 'attachments', 'cache', 'plugins', 'profiles']
-  for (const name of owned) {
-    const root = resolve(dshHomePath(name)).toLowerCase()
-    if (normalized === root || normalized.startsWith(root + sep.toLowerCase())) return true
-  }
-  return false
+  return isForbiddenProducedPathInHome(path, HOME)
 }
 
 /* ------------------------------------------------------------------ *
@@ -305,11 +271,6 @@ function projectionCacheCandidates(sessionId) {
     join(dir, `${sessionId}.json`),
     join(dir, `${sessionId}.json.bak`),
   ]
-}
-
-/** dsh-spill-local: `<root>/session-<sha256(id)[:12]>/…` under OS tmpdir. */
-function spillHash(sessionId) {
-  return createHash('sha256').update(sessionId).digest('hex').slice(0, 12)
 }
 
 async function findSpillDirs(sessionId) {
